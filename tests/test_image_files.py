@@ -25,8 +25,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SKIP = {".git", "venv", "node_modules", "build", ".gradle", "__pycache__",
-        "local"}  # local/: the shieldOS fork's own Shield, gitignored
+# The walkers' usual skip list: build output, the CI venv, and the folders .gitignore keeps out of a
+# checkout - a person's backups, screenshots, notes, traces, bench results and ADB key.
+# local/: the shieldOS fork's own Shield, gitignored.
+SKIP = {".git", "venv", "node_modules", "build", ".gradle", "__pycache__", "shots", "backup", "work",
+        "traces", "bench-results", "adbkey", "local"}
 
 # What the file's first bytes have to be. A GIF has two accepted headers; WebP is RIFF....WEBP.
 MAGIC = {
