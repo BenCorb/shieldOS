@@ -104,6 +104,10 @@ python3 -m venv tools/venv && tools/venv/bin/pip install -r tools/requirements.t
    shieldos/apply.sh --dry-run && shieldos/apply.sh
    ```
 
+4. **Optional: AirPlay screen mirroring, built in like Cast.** `shieldos/airplay/install.sh` builds and installs
+   a receiver with no app icon: an iPhone, iPad or Mac picks the Shield in Screen Mirroring, and its screen
+   appears over whatever is on the TV until it stops. Details in [`shieldos/airplay/`](../shieldos/airplay/README.md).
+
 The rest of upstream's tooling (add-ons, `tools/manage.py`, `tools/check.py`) works unchanged — see the
 [upstream README](../README.md). With a coding agent, point it at [`PROMPT.md`](../PROMPT.md) from this checkout:
 [`AGENTS.md`](../AGENTS.md) tells it to keep your dock and wallpaper in `local/` and push with `shieldos/apply.sh`.
@@ -217,6 +221,7 @@ until you remove it from *Settings › Apps*.
 | Path | Origin |
 |---|---|
 | `shieldos/` | **fork** — the theme, `apply.sh`, `wallpaper.sh`, the `local/` template, notes for coding agents (`shieldos/AGENTS.md`) |
+| `shieldos/airplay/` | **fork**, GPL-3.0 — the AirPlay receiver, a separate app built on UxPlay and jqssun/android-airplay-server |
 | `.github/README.md` | **fork** — this page |
 | `tests/test_shieldos_fork.py` | **fork** — theme validity, `local/` stays ignored |
 | `launcher/…/BlurBackdropView.java`, `LiquidGlass.java`, `FrostDrawable.java`, `TvosFocusMotion.java`, `TileShadow*.java` | **fork** |

@@ -1,0 +1,8 @@
+.gradle/
+build/
+.cxx/
+local.properties
+*.keystore
+# fetched by fetch-deps.sh, pinned there
+app/src/main/cpp/third_party/*
+!app/src/main/cpp/third_party/.keep
