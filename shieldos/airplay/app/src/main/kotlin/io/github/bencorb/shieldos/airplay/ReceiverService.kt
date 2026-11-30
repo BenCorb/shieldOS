@@ -264,8 +264,8 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
     }
 
     /**
-     * Between sessions, give back the decoder, the GL context and the last frame: about 60 MB the
-     * receiver would otherwise hold while idle. The next session builds them again in a few ms.
+     * Between sessions, give back the decoder, the GL context and the last frame, which the
+     * receiver would otherwise hold while idle (12 MB of GPU memory on a SHIELD). The next session builds them again.
      * Native thread; the overlay has already let go of its surface or is about to (clearSurface is a no-op then).
      */
     private fun releaseVideo() {
