@@ -183,7 +183,7 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
     private fun onFirstFrame() {
         if (!session.firstFrame()) return
         wakeScreen()
-        overlay.show()
+        overlay.reveal()
     }
 
     private fun onOnScreen() {
@@ -227,7 +227,10 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
         if (running) {
             timing.mark(StartTiming.MIRROR, SystemClock.elapsedRealtime())
             videoRenderer.startSession()
-            main.post { session.start() }
+            main.post {
+                session.start()
+                overlay.prepare()
+            }
             awaitingData.set(true)
             awaitingFrame.set(true)
         } else {

@@ -16,23 +16,31 @@ import io.github.jqssun.airplay.renderer.VideoRenderer
 /**
  * The full-screen window that shows a mirrored screen above whatever is on the TV, owned by
  * the service. No activity, so no app switch, no window animation and no launcher pause.
- * Main thread only.
+ *
+ * [prepare] adds the window, invisible and out of the remote's way, as soon as mirroring starts,
+ * so its surface exists while the decoder warms up (creating it took about 0.5 s on a SHIELD).
+ * [reveal] then shows it at the first frame, in one window update. Main thread only.
  */
 internal class MirrorOverlay(
     private val ctx: Context,
     private val renderer: VideoRenderer,
     private val onBack: () -> Unit,
-    private val onSurfaceReady: () -> Unit = {},
+    private val onShown: () -> Unit = {},
 ) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var root: Letterbox? = null
+    private var lp: WindowManager.LayoutParams? = null
     private var aspect = 16f / 9f
+    private var surfaceReady = false
+    private var revealWanted = false
+    private var revealed = false
 
-    val showing get() = root != null
+    val showing get() = revealed
 
     fun canShow() = Settings.canDrawOverlays(ctx)
 
-    fun show() {
+    /** Adds the window, fully transparent and unfocusable, so its surface is ready for the first frame. */
+    fun prepare() {
         if (root != null) return
         if (!canShow()) {
             Log.w(TAG, "overlay not allowed: run `appops set <pkg> SYSTEM_ALERT_WINDOW allow`")
@@ -42,39 +50,69 @@ internal class MirrorOverlay(
         surface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 renderer.setSurface(holder.surface)
-                onSurfaceReady()
+                surfaceReady = true
+                if (revealWanted) _reveal()
             }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) =
                 renderer.setSurface(holder.surface)
-            override fun surfaceDestroyed(holder: SurfaceHolder) = renderer.clearSurface(holder.surface)
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                surfaceReady = false
+                renderer.clearSurface(holder.surface)
+            }
         })
         val box = Letterbox(ctx, surface, aspect, onBack)
-        val lp = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+            HIDDEN_FLAGS or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.OPAQUE,
         ).apply {
             title = "AirPlay"
+            alpha = 0f
             windowAnimations = 0 // appear and vanish at once, like Cast
         }
         try {
-            wm.addView(box, lp)
+            wm.addView(box, params)
         } catch (e: Exception) {
             Log.w(TAG, "addView failed", e)
             return
         }
-        box.requestFocus()
         root = box
+        lp = params
+    }
+
+    /** Shows the picture now, or as soon as the surface exists. */
+    fun reveal() {
+        if (revealed) return
+        prepare()
+        if (root == null) return
+        revealWanted = true
+        if (surfaceReady) _reveal()
+    }
+
+    private fun _reveal() {
+        val box = root ?: return
+        val params = lp ?: return
+        revealWanted = false
+        revealed = true
+        params.alpha = 1f
+        params.flags = (params.flags and HIDDEN_FLAGS.inv()) or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        try { wm.updateViewLayout(box, params) } catch (e: Exception) { Log.w(TAG, "reveal failed", e) }
+        box.requestFocus()
+        onShown()
     }
 
     fun hide() {
         val box = root ?: return
         root = null
+        lp = null
+        surfaceReady = false
+        revealWanted = false
+        revealed = false
         renderer.clearSurface(box.surface.holder.surface)
         try { wm.removeViewImmediate(box) } catch (_: Exception) {}
     }
@@ -135,6 +173,9 @@ internal class MirrorOverlay(
 
     companion object {
         private const val TAG = "MirrorOverlay"
+        // while hidden, the remote and the screen saver behave as if the window were not there
+        private const val HIDDEN_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
 
         /** Largest w×h of the given aspect ratio that fits in the screen. */
         fun fit(screenW: Int, screenH: Int, aspect: Float): Pair<Int, Int> {
