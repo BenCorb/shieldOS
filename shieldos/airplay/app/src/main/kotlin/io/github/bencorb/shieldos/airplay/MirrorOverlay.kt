@@ -22,6 +22,7 @@ internal class MirrorOverlay(
     private val ctx: Context,
     private val renderer: VideoRenderer,
     private val onBack: () -> Unit,
+    private val onSurfaceReady: () -> Unit = {},
 ) {
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private var root: Letterbox? = null
@@ -39,7 +40,10 @@ internal class MirrorOverlay(
         }
         val surface = SurfaceView(ctx)
         surface.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) = renderer.setSurface(holder.surface)
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                renderer.setSurface(holder.surface)
+                onSurfaceReady()
+            }
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) =
                 renderer.setSurface(holder.surface)
             override fun surfaceDestroyed(holder: SurfaceHolder) = renderer.clearSurface(holder.surface)

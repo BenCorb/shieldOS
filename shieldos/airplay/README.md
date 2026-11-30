@@ -48,6 +48,10 @@ adb logcat -s ShieldAirPlay MirrorOverlay
 
 Only the adb shell can send these (the receiver requires the `DUMP` permission).
 
+Each mirroring session logs where its start-up time went, for example
+`picture after 420 ms: mirroring +100 ms, first data +50 ms, first frame +250 ms, on screen +20 ms`.
+Between sessions the receiver gives back the decoder and the GPU context, so it holds little memory while idle.
+
 ## How it is built
 
 | Part | From |
