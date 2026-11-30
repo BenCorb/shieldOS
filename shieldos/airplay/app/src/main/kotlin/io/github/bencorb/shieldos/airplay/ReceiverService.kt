@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
@@ -27,6 +28,7 @@ import io.github.jqssun.airplay.renderer.VideoRenderer
 import java.net.NetworkInterface
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.pow
 
 /**
@@ -43,17 +45,19 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
 
     private val videoRenderer by lazy { VideoRenderer(this) }
     private val audioRenderer = AudioRenderer()
-    private val overlay by lazy { MirrorOverlay(this, videoRenderer, ::onBack) }
+    private val overlay by lazy { MirrorOverlay(this, videoRenderer, ::onBack, ::onOnScreen) }
     private val session = MirrorSession()
 
     private var handle = 0L
     private var nsd: NsdServiceManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var connections = 0 // main thread
+    private val connections = AtomicInteger(0)
+    private val timing = StartTiming()
     @Volatile private var clientDb = 0f
 
     // set when a mirroring session starts, cleared by its first frame (GL thread)
     private val awaitingFrame = AtomicBoolean(false)
+    private val awaitingData = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,7 +77,10 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
         )
         videoRenderer.onFrame = {
-            if (awaitingFrame.compareAndSet(true, false)) main.post(::onFirstFrame)
+            if (awaitingFrame.compareAndSet(true, false)) {
+                timing.mark(StartTiming.FIRST_FRAME, SystemClock.elapsedRealtime())
+                main.post(::onFirstFrame)
+            }
         }
     }
 
@@ -176,7 +183,11 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
     private fun onFirstFrame() {
         if (!session.firstFrame()) return
         wakeScreen()
-        overlay.show()
+        overlay.reveal()
+    }
+
+    private fun onOnScreen() {
+        timing.mark(StartTiming.ON_SCREEN, SystemClock.elapsedRealtime())?.let { Log.i(TAG, it) }
     }
 
     private fun onBack() {
@@ -201,8 +212,10 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
 
     // ---- RaopCallbackHandler (native threads) ----
 
-    override fun onVideoData(data: ByteArray, ntpTimeNs: Long, isH265: Boolean) =
+    override fun onVideoData(data: ByteArray, ntpTimeNs: Long, isH265: Boolean) {
+        if (awaitingData.compareAndSet(true, false)) timing.mark(StartTiming.FIRST_DATA, SystemClock.elapsedRealtime())
         videoRenderer.feedFrame(data, ntpTimeNs, isH265)
+    }
 
     override fun onVideoSize(srcW: Float, srcH: Float, w: Float, h: Float) {
         if (w <= 0f || h <= 0f) return
@@ -212,13 +225,19 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
 
     override fun onMirrorRunning(running: Boolean) {
         if (running) {
+            timing.mark(StartTiming.MIRROR, SystemClock.elapsedRealtime())
             videoRenderer.startSession()
-            main.post { session.start() }
+            main.post {
+                session.start()
+                overlay.prepare()
+            }
+            awaitingData.set(true)
             awaitingFrame.set(true)
         } else {
             awaitingFrame.set(false)
-            videoRenderer.stopSession()
+            awaitingData.set(false)
             main.post { endMirroring() }
+            releaseVideo()
         }
     }
 
@@ -235,18 +254,25 @@ class ReceiverService : Service(), RaopCallbackHandler, LogListener {
     override fun onClientVolumeQuery(): Float = clientDb
 
     override fun onConnectionInit() {
-        main.post { connections++ }
+        if (connections.getAndIncrement() == 0) timing.start(SystemClock.elapsedRealtime())
     }
 
     override fun onConnectionDestroy() {
-        main.post {
-            connections = (connections - 1).coerceAtLeast(0)
-            if (connections == 0) {
-                awaitingFrame.set(false)
-                audioRenderer.stop() // frees the audio output while idle
-                endMirroring()
-            }
-        }
+        if (connections.updateAndGet { (it - 1).coerceAtLeast(0) } != 0) return
+        awaitingFrame.set(false)
+        awaitingData.set(false)
+        audioRenderer.stop() // frees the audio output while idle
+        main.post { endMirroring() }
+        releaseVideo()
+    }
+
+    /**
+     * Between sessions, give back the decoder, the GL context and the last frame, which the
+     * receiver would otherwise hold while idle (12 MB of GPU memory on a SHIELD). The next session builds them again.
+     * Native thread; the overlay has already let go of its surface or is about to (clearSurface is a no-op then).
+     */
+    private fun releaseVideo() {
+        videoRenderer.release()
     }
 
     override fun onAudioTeardown() {}
